@@ -8,6 +8,8 @@ import type { UnitSystemName } from '@/core/ir/types';
 export type QuantityKind =
   | 'length'
   | 'area'
+  | 'volume'
+  | 'mass'
   | 'fourth_moment'
   | 'stress'
   | 'pressure'
@@ -34,6 +36,8 @@ export type QuantityKind =
 const MM_N_S_FACTORS_TO_SI: Record<QuantityKind, number> = {
   length: 1e-3,
   area: 1e-6,
+  volume: 1e-9,
+  mass: 1,
   fourth_moment: 1e-12,
   stress: 1e6,
   pressure: 1e6,
@@ -60,12 +64,15 @@ const MM_N_S_FACTORS_TO_SI: Record<QuantityKind, number> = {
 
 const MM_T_S_FACTORS_TO_SI: Record<QuantityKind, number> = {
   ...MM_N_S_FACTORS_TO_SI,
+  mass: 1e3, // t -> kg
   density: 1e12, // t/mm^3 -> kg/m^3
 };
 
 const SI_LABELS: Record<QuantityKind, string> = {
   length: 'm',
   area: 'm²',
+  volume: 'm³',
+  mass: 'kg',
   fourth_moment: 'm⁴',
   stress: 'Pa',
   pressure: 'Pa',
@@ -94,6 +101,7 @@ const MM_N_S_LABELS: Record<QuantityKind, string> = {
   ...SI_LABELS,
   length: 'mm',
   area: 'mm²',
+  volume: 'mm³',
   fourth_moment: 'mm⁴',
   stress: 'MPa',
   pressure: 'MPa',
@@ -111,6 +119,7 @@ const MM_N_S_LABELS: Record<QuantityKind, string> = {
 
 const MM_T_S_LABELS: Record<QuantityKind, string> = {
   ...MM_N_S_LABELS,
+  mass: 't',
   density: 't/mm³',
 };
 

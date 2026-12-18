@@ -127,7 +127,7 @@ export function GeometryForm() {
         />
       )}
 
-      {selectedBody && <BodyExtentsReadout body={selectedBody} asset={primaryAsset} isJa={isJa} unitSystem={unitSystem} />}
+      {selectedBody && <BodyExtentsReadout ir={ir} body={selectedBody} asset={primaryAsset} isJa={isJa} unitSystem={unitSystem} />}
 
       {selectedBody && REGENERABLE_PARAMETERS[String(selectedBody.metadata.shapeType)] && <DimensionEditor key={`${selectedBody.id}:${JSON.stringify(selectedBody.metadata)}:${unitSystem}`} body={selectedBody} isJa={isJa} unitSystem={unitSystem} onApplied={setPatternStatus} />}
 

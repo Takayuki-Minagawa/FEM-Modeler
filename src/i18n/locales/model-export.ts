@@ -10,6 +10,7 @@ const en = {
     IGES: 'Export all bodies as IGES geometry (.iges)',
     JSON: 'Save the complete model and embedded imported assets (.fem.json)',
     Bundle: 'Save the complete model with original imported files in a ZIP (.fem.zip)',
+    BOM: 'Export parts list with extents, volume, assignments, and estimated mass (.csv)',
   },
   activity: (target: string, status: 'failed' | 'warning' | 'completed') => (
     status === 'failed' ? `${target} export failed.` : status === 'warning' ? `${target} exported with warnings.` : `${target} export completed.`
@@ -28,6 +29,7 @@ const ja: typeof en = {
     IGES: 'すべてのボディを IGES 形状として出力（.iges）',
     JSON: 'モデル全体と読み込みアセットを埋め込んで保存（.fem.json）',
     Bundle: 'モデル全体と読み込み元ファイルを ZIP にまとめて保存（.fem.zip）',
+    BOM: '外形寸法・体積・割当・推定質量を含む部品表を出力（.csv）',
   },
   activity: (target, status) => (
     status === 'failed' ? `${target} の出力に失敗しました。` : status === 'warning' ? `${target} を注意事項付きで出力しました。` : `${target} の出力が完了しました。`

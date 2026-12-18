@@ -8,8 +8,8 @@ import { useAsyncOperation } from '@/hooks/useAsyncOperation';
 import { AsyncOperationStatus } from './common/AsyncOperationStatus';
 import { modelExportCopy } from '@/i18n/locales/model-export';
 
-type ModelExportTarget = 'STEP' | 'IGES' | 'JSON' | 'Bundle';
-const targets: ModelExportTarget[] = ['STEP', 'IGES', 'JSON', 'Bundle'];
+type ModelExportTarget = 'STEP' | 'IGES' | 'JSON' | 'Bundle' | 'BOM';
+const targets: ModelExportTarget[] = ['STEP', 'IGES', 'JSON', 'Bundle', 'BOM'];
 
 export function ExportForm() {
   const { i18n } = useTranslation();
@@ -88,6 +88,9 @@ export function ExportForm() {
           break;
         case 'Bundle':
           result = { errors: [], warnings: [], artifact: await (await import('@/export/project/bundle')).downloadProjectBundle(snapshot) };
+          break;
+        case 'BOM':
+          result = { errors: [], warnings: [], artifact: (await import('@/export/project/bom-csv')).downloadModelBomCsv(snapshot) };
           break;
       }
       // A completed download belongs to its captured project even after navigation.
