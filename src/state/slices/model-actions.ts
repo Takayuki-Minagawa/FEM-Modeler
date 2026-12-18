@@ -3,12 +3,28 @@ import type { AppState } from '../store';
 import { getUnitPreset } from '@/core/units/presets';
 import { generateId } from '@/core/ir/id-generator';
 import { validateModel } from '@/modeling/validation';
-import { duplicateBodiesLinear as duplicateBodiesLinearInGeometry } from '@/geometry/editing';
+import {
+  duplicateBodiesCircular as duplicateBodiesCircularInGeometry,
+  duplicateBodiesLinear as duplicateBodiesLinearInGeometry,
+  mirrorBodies as mirrorBodiesInGeometry,
+  type DuplicateBodiesResult,
+} from '@/geometry/editing';
 import { deleteBodyCascade, deleteBoundaryConditionCascade, deleteInitialConditionCascade, deleteLoadCascade, deleteMaterialCascade, deleteNamedSelectionCascade, deleteSectionCascade } from '@/core/ir/relations';
 import { removeSTLGeometry } from '@/geometry/import/stl-geometry-cache';
 
 export type EditKind = 'model' | 'display' | 'artifact' | 'derived';
 export type ProjectEditor = (recipe: (state: Draft<AppState>) => void, kind?: EditKind) => void;
+
+function appendDuplicatedBodies(state: Draft<AppState>, duplicated: DuplicateBodiesResult): string[] {
+  if (duplicated.createdBodyIds.length === 0) {
+    return [];
+  }
+  for (const body of duplicated.bodies) state.ir.geometry.bodies.push(body);
+  for (const face of duplicated.faces) state.ir.geometry.faces.push(face);
+  for (const edge of duplicated.edges) state.ir.geometry.edges.push(edge);
+  for (const vertex of duplicated.vertices) state.ir.geometry.vertices.push(vertex);
+  return duplicated.createdBodyIds;
+}
 
 export function createModelActions(edit: ProjectEditor) {
   const removeBodies = (ids: string[]) => edit((state) => {
@@ -123,15 +139,41 @@ export function createModelActions(edit: ProjectEditor) {
           copies,
           offset,
         );
+        createdBodyIds = appendDuplicatedBodies(state, duplicated);
+      });
 
-        if (duplicated.createdBodyIds.length === 0) {
-          return;
-        }
-        state.ir.geometry.bodies.push(...duplicated.bodies);
-        state.ir.geometry.faces.push(...duplicated.faces);
-        state.ir.geometry.edges.push(...duplicated.edges);
-        state.ir.geometry.vertices.push(...duplicated.vertices);
-        createdBodyIds = duplicated.createdBodyIds;
+      return createdBodyIds;
+    },
+
+    duplicateBodiesCircular: (ids, copies, axis, angleDeg, center) => {
+      let createdBodyIds: string[] = [];
+
+      edit((state) => {
+        const duplicated = duplicateBodiesCircularInGeometry(
+          current(state.ir.geometry),
+          ids,
+          copies,
+          axis,
+          angleDeg,
+          center,
+        );
+        createdBodyIds = appendDuplicatedBodies(state, duplicated);
+      });
+
+      return createdBodyIds;
+    },
+
+    mirrorBodies: (ids, plane, planeOffset = 0) => {
+      let createdBodyIds: string[] = [];
+
+      edit((state) => {
+        const duplicated = mirrorBodiesInGeometry(
+          current(state.ir.geometry),
+          ids,
+          plane,
+          planeOffset,
+        );
+        createdBodyIds = appendDuplicatedBodies(state, duplicated);
       });
 
       return createdBodyIds;

@@ -31,6 +31,7 @@ import { createModelProject, normalizeModelingPanel, type ModelTemplate } from '
 import { generateId } from '@/core/ir/id-generator';
 import { createUndoRedoManager } from './middleware/undo-redo';
 import { clearSTLGeometryCache } from '@/geometry/import/stl-geometry-cache';
+import type { MirrorPlane, PatternAxis } from '@/geometry/editing';
 
 // ---------------------------------------------------------------------------
 // Transient UI state (not persisted in project JSON)
@@ -80,6 +81,8 @@ export interface AppState extends TransientState {
   removeBody: (id: string) => void;
   removeBodies: (ids: string[]) => void;
   duplicateBodiesLinear: (ids: string[], copies: number, offset: [number, number, number]) => string[];
+  duplicateBodiesCircular: (ids: string[], copies: number, axis: PatternAxis, angleDeg: number, center: [number, number, number]) => string[];
+  mirrorBodies: (ids: string[], plane: MirrorPlane, planeOffset?: number) => string[];
 
   // Named selection actions
   addNamedSelection: (ns: NamedSelection) => void;
