@@ -3,17 +3,21 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyParameterSet } from '@/core/ir/defaults';
 import { generateShape } from '@/geometry/primitives/generators';
+import { importSTL } from '@/geometry/import/stl-loader';
 import { useAppStore } from '@/state/store';
 import { GeometryForm } from '@/ui/forms/GeometryForm';
+import { BodyExtentsReadout } from '@/ui/forms/geometry/BodyExtentsReadout';
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }) }));
+let mockLanguage = 'en';
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { get language() { return mockLanguage; } } }) }));
 afterEach(cleanup);
 beforeEach(() => {
+  mockLanguage = 'en';
   useAppStore.getState().createProject('mass-ui');
 });
 
 describe('BodyExtentsReadout mass properties in GeometryForm', () => {
-  it('displays volume, surface area, and estimated mass in the selected unit system', () => {
+  it('displays volume, surface area, and estimated mass in SI, mm-N-s, mm-t-s, and Japanese locale', () => {
     const box = generateShape({ shapeType: 'box', width: 2, height: 1, depth: 0.5 }, 'Block');
     box.threeGeometry.dispose();
     const store = useAppStore.getState();
@@ -33,18 +37,30 @@ describe('BodyExtentsReadout mass properties in GeometryForm', () => {
     });
     store.setSelectedEntities([box.body.id]);
 
-    render(<GeometryForm />);
+    const { rerender } = render(<GeometryForm />);
     expect(screen.getByTestId('body-extents').textContent).toContain('2 × 1 × 0.5 m');
-    const massPanel = screen.getByTestId('body-mass-properties').textContent;
-    expect(massPanel).toContain('Volume');
-    expect(massPanel).toContain('1 m³');
-    expect(massPanel).toContain('Surface Area');
-    expect(massPanel).toContain('7 m²');
-    expect(massPanel).toContain('Est. Mass');
-    expect(massPanel).toContain('7850 kg');
+    const siPanel = screen.getByTestId('body-mass-properties').textContent;
+    expect(siPanel).toContain('Volume');
+    expect(siPanel).toContain('1 m³');
+    expect(siPanel).toContain('Surface Area');
+    expect(siPanel).toContain('7 m²');
+    expect(siPanel).toContain('Est. Mass');
+    expect(siPanel).toContain('7850 kg');
+
+    useAppStore.getState().setUnitSystem('mm-t-s');
+    mockLanguage = 'ja';
+    rerender(<GeometryForm />);
+    expect(screen.getByTestId('body-extents').textContent).toContain('2000 × 1000 × 500 mm');
+    const jaPanel = screen.getByTestId('body-mass-properties').textContent;
+    expect(jaPanel).toContain('体積');
+    expect(jaPanel).toContain('1000000000 mm³');
+    expect(jaPanel).toContain('表面積');
+    expect(jaPanel).toContain('7000000 mm²');
+    expect(jaPanel).toContain('推定質量');
+    expect(jaPanel).toContain('7.85 t');
   });
 
-  it('displays total length for 1D beam frames', () => {
+  it('displays total length for 1D beam frames and omits mass properties for imported bodies while keeping extents', () => {
     const frame = generateShape({ shapeType: 'frame2d', spanX: 4, spanY: 3, columns: 2, floors: 1 }, 'Portal');
     frame.threeGeometry.dispose();
     const store = useAppStore.getState();
@@ -55,5 +71,32 @@ describe('BodyExtentsReadout mass properties in GeometryForm', () => {
     const massPanel = screen.getByTestId('body-mass-properties').textContent;
     expect(massPanel).toContain('Total Length');
     expect(massPanel).toContain('10 m');
+    cleanup();
+
+    const stl = importSTL(
+      new TextEncoder().encode('solid s\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 2 0 0\nvertex 0 3 0\nendloop\nendfacet\nendsolid s').buffer,
+      'part.stl',
+    );
+    stl.geometry?.dispose();
+    store.addBodyWithTopology(stl.body!, { faces: stl.faces, assets: [stl.asset!] });
+    store.setSelectedEntities([stl.body!.id]);
+
+    render(<GeometryForm />);
+    expect(screen.getByTestId('body-extents').textContent).toContain('2 × 3 × 0 m');
+    expect(screen.queryByTestId('body-mass-properties')).toBeNull();
+  });
+
+  it('omits non-finite display-unit overflow metrics without rendering Infinity', () => {
+    const box = generateShape({ shapeType: 'box', width: 1, height: 1, depth: 1 }, 'Overflow');
+    box.threeGeometry.dispose();
+    // Finite SI volume (1e300 m³) overflows when converted to mm³ (* 1e9 -> Infinity)
+    box.body.transform.scale = [1e100, 1e100, 1e100];
+    const ir = useAppStore.getState().ir;
+    render(<BodyExtentsReadout ir={ir} body={box.body} isJa={false} unitSystem="mm-N-s" />);
+    expect(screen.queryByText(/Infinity|NaN/)).toBeNull();
+    expect(screen.getByTestId('body-extents').textContent).toContain('mm');
+    // Volume overflows to Infinity and is omitted, while surfaceArea (6e200 * 1e6 = 6e206 mm²) still renders cleanly
+    expect(screen.getByTestId('body-mass-properties').textContent).not.toContain('Volume');
+    expect(screen.getByTestId('body-mass-properties').textContent).toContain('Surface Area');
   });
 });

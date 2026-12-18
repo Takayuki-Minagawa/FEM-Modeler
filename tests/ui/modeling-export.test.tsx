@@ -83,6 +83,18 @@ describe('model handoff', () => {
     }));
   });
 
+  it('reports BOM CSV export failures visibly and records the failure in export history', async () => {
+    mocks.bom.mockImplementation(() => { throw new Error('BOM serialization failed'); });
+    const snapshot = useAppStore.getState().ir;
+    render(<ExportForm />);
+    fireEvent.click(screen.getByRole('button', { name: /^BOM / }));
+    await waitFor(() => expect(screen.getByText(/BOM serialization failed/)).toBeTruthy());
+    expect(screen.getByRole('status').textContent).toContain('BOM: Failure');
+    expect(mocks.recordExportResult).toHaveBeenCalledWith('BOM', ['Error: BOM serialization failed'], [], expect.objectContaining({
+      projectId: snapshot.meta.project_id,
+    }));
+  });
+
   it.each(['project switch', 'same-project reload', 'unmount'])('records an already started Bundle under its original snapshot after %s', async (navigation) => {
     let finish!: (value: { fileName: string; bytes: number }) => void;
     mocks.bundle.mockImplementation(() => new Promise(resolve => { finish = resolve; }));

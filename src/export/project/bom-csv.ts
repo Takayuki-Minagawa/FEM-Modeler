@@ -1,16 +1,21 @@
 import type { ProjectIR } from '@/core/ir/types';
 import { fromSI, quantityUnitLabel } from '@/core/units';
 import { bodyLocalExtents } from '@/geometry/body-extents';
-import { computeBodyMassProperties } from '@/geometry/mass-properties';
+import { computeBodyMassProperties, createMassPropertiesIndex } from '@/geometry/mass-properties';
 import { sanitizeArtifactName, serializeCsv, type ArtifactScalar } from '@/export/shared/artifact-sanitization';
 import type { DownloadedArtifact } from '@/export/shared/packaging';
 
-function roundDisplay(value: number): number {
-  return Number(value.toPrecision(8));
+function formatDisplayNumber(value: number | null): number | '' {
+  if (value === null || !Number.isFinite(value)) return '';
+  const rounded = Number(value.toPrecision(8));
+  return Number.isFinite(rounded) ? rounded : '';
 }
 
 function vectorText(values: readonly number[]): string {
-  return `[${values.map(roundDisplay).join(', ')}]`;
+  if (!values.every(Number.isFinite)) return '';
+  const formatted = values.map((value) => formatDisplayNumber(value));
+  if (formatted.some((item) => item === '')) return '';
+  return `[${formatted.join(', ')}]`;
 }
 
 /**
@@ -26,14 +31,15 @@ export function exportModelBomCsv(ir: ProjectIR): string {
   const massUnit = quantityUnitLabel('mass', unitSystem);
 
   const assetsById = new Map(ir.assets.map((asset) => [asset.id, asset]));
+  const massIndex = createMassPropertiesIndex(ir);
   let totalKnownMassSI = 0;
   let bodiesWithMass = 0;
 
   const bodyRows: ArtifactScalar[][] = ir.geometry.bodies.map((body) => {
     const asset = body.asset_ref ? assetsById.get(body.asset_ref) : undefined;
     const extents = bodyLocalExtents(body, asset);
-    const props = computeBodyMassProperties(ir, body);
-    if (props.mass !== null) {
+    const props = computeBodyMassProperties(ir, body, massIndex);
+    if (props.mass !== null && Number.isFinite(props.mass)) {
       totalKnownMassSI += props.mass;
       bodiesWithMass += 1;
     }
@@ -45,27 +51,31 @@ export function exportModelBomCsv(ir: ProjectIR): string {
       String(body.metadata.shapeType ?? ''),
       body.category,
       body.visible,
-      extents ? roundDisplay(fromSI(extents[0], 'length', unitSystem)) : '',
-      extents ? roundDisplay(fromSI(extents[1], 'length', unitSystem)) : '',
-      extents ? roundDisplay(fromSI(extents[2], 'length', unitSystem)) : '',
-      props.volume !== null ? roundDisplay(fromSI(props.volume, 'volume', unitSystem)) : '',
-      props.surfaceArea !== null ? roundDisplay(fromSI(props.surfaceArea, 'area', unitSystem)) : '',
-      props.totalLength !== null ? roundDisplay(fromSI(props.totalLength, 'length', unitSystem)) : '',
+      extents ? formatDisplayNumber(fromSI(extents[0], 'length', unitSystem)) : '',
+      extents ? formatDisplayNumber(fromSI(extents[1], 'length', unitSystem)) : '',
+      extents ? formatDisplayNumber(fromSI(extents[2], 'length', unitSystem)) : '',
+      props.volume !== null ? formatDisplayNumber(fromSI(props.volume, 'volume', unitSystem)) : '',
+      props.surfaceArea !== null ? formatDisplayNumber(fromSI(props.surfaceArea, 'area', unitSystem)) : '',
+      props.totalLength !== null ? formatDisplayNumber(fromSI(props.totalLength, 'length', unitSystem)) : '',
       props.assignedMaterials.join('; '),
       props.assignedSections.join('; '),
-      props.mass !== null ? roundDisplay(fromSI(props.mass, 'mass', unitSystem)) : '',
+      props.mass !== null ? formatDisplayNumber(fromSI(props.mass, 'mass', unitSystem)) : '',
       vectorText(posDisplay),
       vectorText(body.transform.rotation),
       vectorText(body.transform.scale),
     ];
   });
 
+  const totalMassDisplay = bodiesWithMass > 0
+    ? formatDisplayNumber(fromSI(totalKnownMassSI, 'mass', unitSystem))
+    : '';
+
   const records: ArtifactScalar[][] = [
     ['# FEM Modeler - Parts List (BOM)'],
     ['# Project', ir.meta.project_name],
     ['# Unit System', unitSystem],
     ['# Bodies', ir.geometry.bodies.length],
-    ['# Known Mass Total', bodiesWithMass > 0 ? roundDisplay(fromSI(totalKnownMassSI, 'mass', unitSystem)) : '', massUnit, `${bodiesWithMass}/${ir.geometry.bodies.length} bodies`],
+    ['# Known Mass Total', totalMassDisplay, massUnit, `${bodiesWithMass}/${ir.geometry.bodies.length} bodies`],
     ['# Exported', new Date().toISOString()],
     [],
     [

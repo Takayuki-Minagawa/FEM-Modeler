@@ -1,20 +1,102 @@
-import type { GeometryBody, Material, ProjectIR, Section } from '@/core/ir/types';
+import type { GeometryBody, GeometryEdge, GeometryVertex, Material, ProjectIR, Section } from '@/core/ir/types';
 import { parseNativeShapeMetadata } from '@/core/ir/schema/shapes';
-import { applyTransformToPoint } from './transforms';
+import { groupByBodyId } from './editing';
+
+export type MassPropertiesInput = Pick<
+  ProjectIR,
+  'geometry' | 'materials' | 'material_assignments' | 'sections' | 'section_assignments' | 'named_selections'
+>;
 
 export interface BodyMassProperties {
-  /** Total solid or member volume in canonical SI (m³), or null when unavailable/incomplete. */
+  /** Total solid or member volume in canonical SI (m³), or null when unavailable/incomplete/ambiguous. */
   volume: number | null;
   /** External surface area in canonical SI (m²) for native solids, or null for 1D/imported bodies. */
   surfaceArea: number | null;
   /** Total centerline length in canonical SI (m) for 1D beam regions, or null for solids. */
   totalLength: number | null;
-  /** Estimated mass in canonical SI (kg) from assigned material density, or null when unavailable/incomplete. */
+  /** Estimated mass in canonical SI (kg) from assigned material density, or null when unavailable/incomplete/ambiguous. */
   mass: number | null;
   /** Names of active materials assigned to this body (or its beam edges). */
   assignedMaterials: string[];
   /** Names of active sections assigned to this body (or its beam edges). */
   assignedSections: string[];
+}
+
+interface MaterialBinding {
+  material: Material;
+  overrideAllowed: boolean;
+}
+
+export interface MassPropertiesIndex {
+  materialsById: Map<string, Material>;
+  bodyMaterials: Map<string, MaterialBinding[]>;
+  edgeMaterials: Map<string, MaterialBinding[]>;
+  bodySections: Map<string, Section[]>;
+  edgeSections: Map<string, Section[]>;
+  edgesByBody: Map<string, GeometryEdge[]>;
+  verticesByBody: Map<string, Map<string, GeometryVertex>>;
+}
+
+function pushBucket<T>(map: Map<string, T[]>, key: string, value: T) {
+  const bucket = map.get(key);
+  if (bucket) bucket.push(value);
+  else map.set(key, [value]);
+}
+
+/**
+ * Pre-index active material/section assignments and topology once per model so
+ * multi-body queries (such as BOM CSV export) run in O(B + M + S + A + E + V).
+ */
+export function createMassPropertiesIndex(ir: MassPropertiesInput): MassPropertiesIndex {
+  const materialsById = new Map(ir.materials.map((m) => [m.id, m]));
+  const sectionsById = new Map(ir.sections.map((s) => [s.id, s]));
+  const activeSelectionsById = new Map(
+    ir.named_selections.filter((s) => s.status === 'active').map((s) => [s.id, s]),
+  );
+
+  const bodyMaterials = new Map<string, MaterialBinding[]>();
+  const edgeMaterials = new Map<string, MaterialBinding[]>();
+  for (const assignment of ir.material_assignments) {
+    const material = materialsById.get(assignment.material_id);
+    const selection = activeSelectionsById.get(assignment.target_named_selection_id);
+    if (!material || !selection) continue;
+    const binding: MaterialBinding = { material, overrideAllowed: assignment.override_allowed };
+    if (selection.entity_type === 'body') {
+      for (const ref of selection.member_refs) pushBucket(bodyMaterials, ref, binding);
+    } else if (selection.entity_type === 'edge') {
+      for (const ref of selection.member_refs) pushBucket(edgeMaterials, ref, binding);
+    }
+  }
+
+  const bodySections = new Map<string, Section[]>();
+  const edgeSections = new Map<string, Section[]>();
+  for (const assignment of ir.section_assignments) {
+    const section = sectionsById.get(assignment.section_id);
+    const selection = activeSelectionsById.get(assignment.target_named_selection_id);
+    if (!section || !selection) continue;
+    if (selection.entity_type === 'body') {
+      for (const ref of selection.member_refs) pushBucket(bodySections, ref, section);
+    } else if (selection.entity_type === 'edge') {
+      for (const ref of selection.member_refs) pushBucket(edgeSections, ref, section);
+    }
+  }
+
+  const edgesByBody = groupByBodyId(ir.geometry.edges);
+  const verticesGrouped = groupByBodyId(ir.geometry.vertices);
+  const verticesByBody = new Map<string, Map<string, GeometryVertex>>();
+  for (const [bodyId, vertices] of verticesGrouped) {
+    verticesByBody.set(bodyId, new Map(vertices.map((vertex) => [vertex.id, vertex])));
+  }
+
+  return {
+    materialsById,
+    bodyMaterials,
+    edgeMaterials,
+    bodySections,
+    edgeSections,
+    edgesByBody,
+    verticesByBody,
+  };
 }
 
 function ellipsePerimeter(a: number, b: number): number {
@@ -31,16 +113,24 @@ function validPositiveFinite(value: number): boolean {
   return Number.isFinite(value) && value > 0;
 }
 
-function computeNativeSolidGeometry(
-  body: GeometryBody,
-): { volume: number; surfaceArea: number } | null {
-  const [rawSx, rawSy, rawSz] = body.transform.scale;
-  const sx = Math.abs(rawSx);
-  const sy = Math.abs(rawSy);
-  const sz = Math.abs(rawSz);
+function resolveValidScales(body: GeometryBody): [number, number, number] | null {
+  if (!body.transform.position.every(Number.isFinite) || !body.transform.rotation.every(Number.isFinite)) {
+    return null;
+  }
+  const sx = Math.abs(body.transform.scale[0]);
+  const sy = Math.abs(body.transform.scale[1]);
+  const sz = Math.abs(body.transform.scale[2]);
   if (!validPositiveFinite(sx) || !validPositiveFinite(sy) || !validPositiveFinite(sz)) {
     return null;
   }
+  return [sx, sy, sz];
+}
+
+function computeNativeSolidGeometry(
+  body: GeometryBody,
+  scales: [number, number, number],
+): { volume: number; surfaceArea: number } | null {
+  const [sx, sy, sz] = scales;
 
   let shape;
   try {
@@ -141,6 +231,18 @@ function sectionArea(section: Section | undefined): number | null {
   return value !== null && validPositiveFinite(value) ? value : null;
 }
 
+function uniqueById<T extends { id: string }>(items: readonly T[]): T[] {
+  const seen = new Set<string>();
+  const unique: T[] = [];
+  for (const item of items) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      unique.push(item);
+    }
+  }
+  return unique;
+}
+
 function uniqueNames(items: ReadonlyArray<{ name: string }>): string[] {
   const seen = new Set<string>();
   const names: string[] = [];
@@ -153,104 +255,115 @@ function uniqueNames(items: ReadonlyArray<{ name: string }>): string[] {
   return names;
 }
 
+function resolveSectionBindings(bindings: readonly Section[]): { section: Section | undefined; ambiguous: boolean; all: Section[] } {
+  const distinct = uniqueById(bindings);
+  if (distinct.length > 1) {
+    return { section: undefined, ambiguous: true, all: distinct };
+  }
+  return { section: distinct[0], ambiguous: false, all: distinct };
+}
+
+function resolveMaterialBindings(
+  bindings: readonly MaterialBinding[],
+  section: Section | undefined,
+  materialsById: Map<string, Material>,
+): { material: Material | undefined; ambiguous: boolean; all: Material[] } {
+  const sectionMaterial = section?.material_id ? materialsById.get(section.material_id) : undefined;
+  const distinctMaterials = uniqueById(bindings.map((b) => b.material));
+  const all = uniqueById([...distinctMaterials, ...(sectionMaterial ? [sectionMaterial] : [])]);
+
+  if (distinctMaterials.length > 1) {
+    return { material: undefined, ambiguous: true, all };
+  }
+  if (distinctMaterials.length === 1) {
+    const chosen = distinctMaterials[0];
+    // Respect override_allowed === false when a section specifies a different material.
+    const anyOverrideAllowed = bindings.some((b) => b.material.id === chosen.id && b.overrideAllowed);
+    if (sectionMaterial && sectionMaterial.id !== chosen.id && !anyOverrideAllowed) {
+      return { material: undefined, ambiguous: true, all };
+    }
+    return { material: chosen, ambiguous: false, all: [chosen] };
+  }
+  return { material: sectionMaterial, ambiguous: false, all: sectionMaterial ? [sectionMaterial] : [] };
+}
+
 /**
  * Compute geometric and mass properties for one body in canonical SI units
  * (m, m², m³, kg). Honors active material and section assignments at both
- * body level and (for 1D beam regions) edge level.
+ * body level and (for 1D beam regions) edge level. Conflicting overlapping
+ * assignments surface all assigned names while reporting null for the
+ * ambiguous metric.
  */
 export function computeBodyMassProperties(
-  ir: Pick<ProjectIR, 'geometry' | 'materials' | 'material_assignments' | 'sections' | 'section_assignments' | 'named_selections'>,
+  ir: MassPropertiesInput,
   body: GeometryBody,
+  index: MassPropertiesIndex = createMassPropertiesIndex(ir),
 ): BodyMassProperties {
-  const materialsById = new Map(ir.materials.map((m) => [m.id, m]));
-  const sectionsById = new Map(ir.sections.map((s) => [s.id, s]));
-  const activeSelectionsById = new Map(
-    ir.named_selections.filter((s) => s.status === 'active').map((s) => [s.id, s]),
-  );
-
-  // Resolve last matching active material/section assignment per target ref.
-  let bodyMaterial: Material | undefined;
-  const edgeMaterial = new Map<string, Material>();
-  for (const assignment of ir.material_assignments) {
-    const material = materialsById.get(assignment.material_id);
-    const selection = activeSelectionsById.get(assignment.target_named_selection_id);
-    if (!material || !selection) continue;
-    if (selection.entity_type === 'body' && selection.member_refs.includes(body.id)) {
-      bodyMaterial = material;
-    } else if (selection.entity_type === 'edge') {
-      for (const ref of selection.member_refs) {
-        edgeMaterial.set(ref, material);
-      }
-    }
-  }
-
-  let bodySection: Section | undefined;
-  const edgeSection = new Map<string, Section>();
-  for (const assignment of ir.section_assignments) {
-    const section = sectionsById.get(assignment.section_id);
-    const selection = activeSelectionsById.get(assignment.target_named_selection_id);
-    if (!section || !selection) continue;
-    if (selection.entity_type === 'body' && selection.member_refs.includes(body.id)) {
-      bodySection = section;
-    } else if (selection.entity_type === 'edge') {
-      for (const ref of selection.member_refs) {
-        edgeSection.set(ref, section);
-      }
-    }
-  }
+  const scales = resolveValidScales(body);
+  const bodyMatBindings = index.bodyMaterials.get(body.id) ?? [];
+  const bodySecBindings = index.bodySections.get(body.id) ?? [];
 
   if (body.category === 'beam_region') {
-    const bodyEdges = ir.geometry.edges.filter((edge) => edge.body_id === body.id);
-    const verticesById = new Map(
-      ir.geometry.vertices
-        .filter((vertex) => vertex.body_id === body.id)
-        .map((vertex) => [vertex.id, vertex]),
-    );
+    const bodyEdges = index.edgesByBody.get(body.id) ?? [];
+    const verticesById = index.verticesByBody.get(body.id) ?? new Map<string, GeometryVertex>();
+
+    const usedMaterials: Material[] = [];
+    const usedSections: Section[] = [];
 
     if (bodyEdges.length === 0) {
+      const secResolved = resolveSectionBindings(bodySecBindings);
+      const matResolved = resolveMaterialBindings(bodyMatBindings, secResolved.section, index.materialsById);
       return {
         volume: null,
         surfaceArea: null,
         totalLength: null,
         mass: null,
-        assignedMaterials: bodyMaterial ? [bodyMaterial.name] : [],
-        assignedSections: bodySection ? [bodySection.name] : [],
+        assignedMaterials: uniqueNames(matResolved.all),
+        assignedSections: uniqueNames(secResolved.all),
       };
     }
 
     let totalLength = 0;
     let totalVolume = 0;
     let totalMass = 0;
-    let allEdgesValid = true;
+    let allEdgesValid = scales !== null;
     let allEdgesHaveSection = true;
     let allEdgesHaveDensity = true;
-    const usedMaterials: Material[] = [];
-    const usedSections: Section[] = [];
 
     for (const edge of bodyEdges) {
+      const edgeSecList = [...(index.edgeSections.get(edge.id) ?? []), ...bodySecBindings];
+      const secResolved = resolveSectionBindings(edgeSecList);
+      usedSections.push(...secResolved.all);
+
+      const edgeMatList = [...(index.edgeMaterials.get(edge.id) ?? []), ...bodyMatBindings];
+      const matResolved = resolveMaterialBindings(edgeMatList, secResolved.section, index.materialsById);
+      usedMaterials.push(...matResolved.all);
+
+      if (!scales) {
+        allEdgesValid = false;
+        continue;
+      }
+
       const start = verticesById.get(edge.vertex_ids[0]);
       const end = verticesById.get(edge.vertex_ids[1]);
       if (!start || !end) {
         allEdgesValid = false;
-        break;
+        continue;
       }
-      const p1 = applyTransformToPoint(start.position, body.transform);
-      const p2 = applyTransformToPoint(end.position, body.transform);
-      const len = Math.hypot(p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]);
-      if (!Number.isFinite(len) || len < 0) {
+      // Compute length directly from scaled local deltas (rotation is orthogonal,
+      // avoiding translation cancellation and per-edge matrix allocations).
+      const len = Math.hypot(
+        (end.position[0] - start.position[0]) * scales[0],
+        (end.position[1] - start.position[1]) * scales[1],
+        (end.position[2] - start.position[2]) * scales[2],
+      );
+      if (!validPositiveFinite(len)) {
         allEdgesValid = false;
-        break;
+        continue;
       }
       totalLength += len;
 
-      const sec = edgeSection.get(edge.id) ?? bodySection;
-      if (sec) usedSections.push(sec);
-      const mat = edgeMaterial.get(edge.id)
-        ?? bodyMaterial
-        ?? (sec?.material_id ? materialsById.get(sec.material_id) : undefined);
-      if (mat) usedMaterials.push(mat);
-
-      const area = sectionArea(sec);
+      const area = secResolved.ambiguous ? null : sectionArea(secResolved.section);
       if (area === null) {
         allEdgesHaveSection = false;
         allEdgesHaveDensity = false;
@@ -259,7 +372,7 @@ export function computeBodyMassProperties(
       const edgeVolume = len * area;
       totalVolume += edgeVolume;
 
-      const density = materialDensity(mat);
+      const density = matResolved.ambiguous ? null : materialDensity(matResolved.material);
       if (density === null) {
         allEdgesHaveDensity = false;
         continue;
@@ -292,9 +405,10 @@ export function computeBodyMassProperties(
   }
 
   // Solid / fluid_region / imported bodies
-  const solid = computeNativeSolidGeometry(body);
-  const resolvedMaterial = bodyMaterial ?? (bodySection?.material_id ? materialsById.get(bodySection.material_id) : undefined);
-  const density = materialDensity(resolvedMaterial);
+  const secResolved = resolveSectionBindings(bodySecBindings);
+  const matResolved = resolveMaterialBindings(bodyMatBindings, secResolved.section, index.materialsById);
+  const solid = scales ? computeNativeSolidGeometry(body, scales) : null;
+  const density = matResolved.ambiguous ? null : materialDensity(matResolved.material);
   const volume = solid?.volume ?? null;
   const surfaceArea = solid?.surfaceArea ?? null;
   const rawMass = volume !== null && density !== null ? volume * density : null;
@@ -305,7 +419,7 @@ export function computeBodyMassProperties(
     surfaceArea,
     totalLength: null,
     mass,
-    assignedMaterials: resolvedMaterial ? [resolvedMaterial.name] : [],
-    assignedSections: bodySection ? [bodySection.name] : [],
+    assignedMaterials: uniqueNames(matResolved.all),
+    assignedSections: uniqueNames(secResolved.all),
   };
 }
