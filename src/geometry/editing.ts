@@ -32,6 +32,19 @@ function cloneMetadata(metadata: Record<string, unknown>): Record<string, unknow
   return JSON.parse(JSON.stringify(metadata)) as Record<string, unknown>;
 }
 
+export function groupByBodyId<T extends { body_id: string }>(items: readonly T[]): Map<string, T[]> {
+  const grouped = new Map<string, T[]>();
+  for (const item of items) {
+    const bucket = grouped.get(item.body_id);
+    if (bucket) {
+      bucket.push(item);
+    } else {
+      grouped.set(item.body_id, [item]);
+    }
+  }
+  return grouped;
+}
+
 export function duplicateBodiesLinear(
   geometry: GeometrySnapshot,
   bodyIds: string[],
@@ -62,36 +75,9 @@ export function duplicateBodiesLinear(
     throw new Error('Pattern positions exceed the finite coordinate range. / 複製位置が数値の範囲を超えています。');
   }
 
-  const facesByBody = new Map<string, GeometryFace[]>();
-  const edgesByBody = new Map<string, GeometryEdge[]>();
-  const verticesByBody = new Map<string, GeometryVertex[]>();
-
-  for (const face of geometry.faces) {
-    const bucket = facesByBody.get(face.body_id);
-    if (bucket) {
-      bucket.push(face);
-    } else {
-      facesByBody.set(face.body_id, [face]);
-    }
-  }
-
-  for (const edge of geometry.edges) {
-    const bucket = edgesByBody.get(edge.body_id);
-    if (bucket) {
-      bucket.push(edge);
-    } else {
-      edgesByBody.set(edge.body_id, [edge]);
-    }
-  }
-
-  for (const vertex of geometry.vertices) {
-    const bucket = verticesByBody.get(vertex.body_id);
-    if (bucket) {
-      bucket.push(vertex);
-    } else {
-      verticesByBody.set(vertex.body_id, [vertex]);
-    }
-  }
+  const facesByBody = groupByBodyId(geometry.faces);
+  const edgesByBody = groupByBodyId(geometry.edges);
+  const verticesByBody = groupByBodyId(geometry.vertices);
 
   const newBodies: GeometryBody[] = [];
   const newFaces: GeometryFace[] = [];

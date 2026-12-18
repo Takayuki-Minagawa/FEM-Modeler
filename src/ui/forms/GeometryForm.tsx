@@ -26,6 +26,10 @@ export function GeometryForm() {
   const bodies = ir.geometry.bodies;
   const selectedBodies = bodies.filter((body) => selectedIds.includes(body.id));
   const selectedBody = selectedIds.length === 1 ? bodies.find((body) => body.id === selectedIds[0]) ?? null : null;
+  const primaryBody = selectedBody ?? selectedBodies[0] ?? null;
+  const primaryAsset = primaryBody?.asset_ref
+    ? ir.assets.find((asset) => asset.id === primaryBody.asset_ref)
+    : undefined;
   const handleDeleteSelected = () => {
     removeBodies(selectedBodies.map((body) => body.id));
     setSelectedEntities([]);
@@ -118,7 +122,7 @@ export function GeometryForm() {
         />
       )}
 
-      {selectedBody && <BodyExtentsReadout body={selectedBody} isJa={isJa} unitSystem={unitSystem} />}
+      {selectedBody && <BodyExtentsReadout body={selectedBody} asset={primaryAsset} isJa={isJa} unitSystem={unitSystem} />}
 
       {selectedBody && REGENERABLE_PARAMETERS[String(selectedBody.metadata.shapeType)] && <DimensionEditor key={`${selectedBody.id}:${JSON.stringify(selectedBody.metadata)}:${unitSystem}`} body={selectedBody} isJa={isJa} unitSystem={unitSystem} onApplied={setPatternStatus} />}
 
@@ -126,7 +130,7 @@ export function GeometryForm() {
         <LinearPatternEditor
           key={`${selectedBodies.map((body) => body.id).join(':')}:${unitSystem}`}
           bodyIds={selectedBodies.map((body) => body.id)}
-          defaultOffset={estimatePatternOffset(selectedBody ?? selectedBodies[0] ?? null)}
+          defaultOffset={estimatePatternOffset(primaryBody, primaryAsset)}
           isJa={isJa}
           unitSystem={unitSystem}
           onCreate={(copies, offset) => {

@@ -1,12 +1,12 @@
-import type { GeometryBody, UnitSystemName } from '@/core/ir/types';
+import type { GeometryAsset, GeometryBody, UnitSystemName } from '@/core/ir/types';
 import { fromSI, quantityUnitLabel } from '@/core/units';
 import { bodyLocalExtents } from '@/geometry/body-extents';
 import { geometryEditorEn, geometryEditorJa } from '@/i18n/locales/geometry-editor';
 
-interface Props { body: GeometryBody; isJa: boolean; unitSystem: UnitSystemName }
+interface Props { body: GeometryBody; asset?: Pick<GeometryAsset, 'bounds'>; isJa: boolean; unitSystem: UnitSystemName }
 
-export function BodyExtentsReadout({ body, isJa, unitSystem }: Props) {
-  const extents = bodyLocalExtents(body);
+export function BodyExtentsReadout({ body, asset, isJa, unitSystem }: Props) {
+  const extents = bodyLocalExtents(body, asset);
   if (!extents) return null;
   const copy = isJa ? geometryEditorJa : geometryEditorEn;
   const unit = quantityUnitLabel('length', unitSystem);

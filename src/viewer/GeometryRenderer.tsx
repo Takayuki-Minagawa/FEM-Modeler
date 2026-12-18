@@ -1,15 +1,17 @@
 import { parseNativeShapeMetadata } from '@/core/ir/schema/shapes';
 import { useAppStore } from '@/state/store';
 import * as THREE from 'three';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { ThreeEvent } from '@react-three/fiber';
 import { generateShape } from '@/geometry/primitives/generators';
 import type { AnyShapeParams } from '@/geometry/primitives/types';
 import { getSTLGeometry, restoreSTLGeometry, usesImportedPreview } from '@/geometry/import/stl-geometry-cache';
+import { groupByBodyId } from '@/geometry/editing';
 import { toRadiansTuple } from '@/geometry/transforms';
-import type { GeometryAsset } from '@/core/ir/types';
-import type { GeometryEdge, GeometryVertex } from '@/core/ir/types';
+import type { GeometryAsset, GeometryEdge, GeometryVertex } from '@/core/ir/types';
 import type { PickFilterType } from '@/state/store';
+import { resolvePickedFace } from './face-picking';
+import { buildMergedLineTubes } from './line-tubes';
 
 export function GeometryRenderer() {
   const bodies = useAppStore((s) => s.ir.geometry.bodies);
@@ -24,13 +26,18 @@ export function GeometryRenderer() {
   const toggleEntitySelection = useAppStore((s) => s.toggleEntitySelection);
   const setHoveredEntity = useAppStore((s) => s.setHoveredEntity);
 
+  const facesByBody = useMemo(() => groupByBodyId(faces), [faces]);
+  const edgesByBody = useMemo(() => groupByBodyId(edges), [edges]);
+  const verticesByBody = useMemo(() => groupByBodyId(vertices), [vertices]);
+  const assetsById = useMemo(() => new Map(assets.map((item) => [item.id, item])), [assets]);
+
   return (
     <group>
       {bodies.map((body) => {
         if (!body.visible) return null;
-        const bodyFaces = faces.filter((item) => item.body_id === body.id);
-        const bodyEdges = edges.filter((item) => item.body_id === body.id);
-        const bodyVertices = vertices.filter((item) => item.body_id === body.id);
+        const bodyFaces = facesByBody.get(body.id) ?? [];
+        const bodyEdges = edgesByBody.get(body.id) ?? [];
+        const bodyVertices = verticesByBody.get(body.id) ?? [];
         const childIds = new Set([...bodyFaces, ...bodyEdges, ...bodyVertices].map((item) => item.id));
         const isSelected = selectedIds.includes(body.id) || selectedIds.some((id) => childIds.has(id));
         const isHovered = hoveredId === body.id;
@@ -53,58 +60,11 @@ export function GeometryRenderer() {
             return;
           }
           if (pickFilter !== 'face') return;
-          const triangleIndex = e.faceIndex;
-          let face = triangleIndex == null
-            ? undefined
-            : bodyFaces.find((item) => item.triangle_indices.includes(triangleIndex));
-          if (!face && e.face) {
-            const normal = e.face.normal;
-            const scored = bodyFaces
-              .filter((item) => item.normal)
-              .map((item) => ({ item, score: item.normal![0] * normal.x + item.normal![1] * normal.y + item.normal![2] * normal.z }))
-              .sort((left, right) => right.score - left.score);
-            if (scored[0]?.score >= 0.9 && (scored[1] === undefined || scored[0].score - scored[1].score > 1e-6)) {
-              face = scored[0].item;
-            }
-            const shapeType = String(body.metadata.shapeType ?? '');
-            if (!face && shapeType === 'cylinder' && Math.abs(normal.y) < 0.9) {
-              face = bodyFaces.find((item) => item.name === 'side');
-            }
-            if (!face && (shapeType === 'pipe' || shapeType === 'plateWithHole')) {
-              const localPoint = e.object.worldToLocal(e.point.clone());
-              if (shapeType === 'pipe' && Math.abs(normal.y) < 0.9) {
-                const radius = Math.hypot(localPoint.x, localPoint.z);
-                const outerRadius = Number(body.metadata.outerRadius);
-                const innerRadius = Number(body.metadata.innerRadius);
-                if (Number.isFinite(outerRadius) && Number.isFinite(innerRadius)) {
-                  face = bodyFaces.find((item) => item.name === (
-                    Math.abs(radius - outerRadius) <= Math.abs(radius - innerRadius)
-                      ? 'outer_surface'
-                      : 'inner_surface'
-                  ));
-                }
-              }
-              if (shapeType === 'plateWithHole' && Math.abs(normal.y) < 0.9) {
-                const width = Number(body.metadata.width);
-                const depth = Number(body.metadata.depth);
-                const holeRadius = Number(body.metadata.holeRadius);
-                const distances = [
-                  ['hole_surface', Math.abs(Math.hypot(localPoint.x, localPoint.z) - holeRadius)],
-                  ['right', Math.abs(localPoint.x - width / 2)],
-                  ['left', Math.abs(localPoint.x + width / 2)],
-                  ['front', Math.abs(localPoint.z - depth / 2)],
-                  ['back', Math.abs(localPoint.z + depth / 2)],
-                ] as const;
-                const nearest = distances
-                  .filter(([, distance]) => Number.isFinite(distance))
-                  .sort((left, right) => left[1] - right[1])[0];
-                const tolerance = Math.max(width, depth, holeRadius, 1) * 1e-5;
-                if (nearest && nearest[1] <= tolerance) {
-                  face = bodyFaces.find((item) => item.name === nearest[0]);
-                }
-              }
-            }
-          }
+          const face = resolvePickedFace(body, bodyFaces, {
+            faceIndex: e.faceIndex,
+            normal: e.face?.normal,
+            getLocalPoint: () => e.object.worldToLocal(e.point.clone()),
+          });
           if (face) selectEntity(face.id, e);
         };
 
@@ -134,7 +94,7 @@ export function GeometryRenderer() {
           <SolidMesh
             key={body.id}
             bodyId={body.id}
-            asset={body.asset_ref ? assets.find((item) => item.id === body.asset_ref) : undefined}
+            asset={body.asset_ref ? assetsById.get(body.asset_ref) : undefined}
             metadata={body.metadata}
             position={body.transform.position}
             rotation={body.transform.rotation}
@@ -185,28 +145,34 @@ interface SolidMeshProps {
 }
 
 function SolidMesh({ bodyId, asset, metadata, position, rotation, scale, color, isSelected, isHovered, onClick, onHover, topologyEdges, topologyVertices, pickFilter, selectedIds, onSelect }: SolidMeshProps) {
-  const usesSharedSTLGeometry = usesImportedPreview(metadata);
-  const geometry = useMemo(() => {
+  const { geometry, owned } = useMemo(() => {
     try {
       const params = metadata as AnyShapeParams;
-      if (!params.shapeType) return new THREE.BufferGeometry();
+      if (!params.shapeType) return { geometry: new THREE.BufferGeometry(), owned: true };
       // Imported CAD and STL share the persisted triangulated preview cache.
       if (usesImportedPreview(metadata)) {
         const cached = getSTLGeometry(bodyId);
-        if (cached) return cached;
-        if (asset) return restoreSTLGeometry(bodyId, asset);
+        if (cached) return { geometry: cached, owned: false };
+        if (asset) return { geometry: restoreSTLGeometry(bodyId, asset), owned: false };
         console.error(`Imported body ${bodyId} has no persisted preview asset.`);
-        return new THREE.BufferGeometry();
+        return { geometry: new THREE.BufferGeometry(), owned: true };
       }
       const result = generateShape(parseNativeShapeMetadata(metadata));
-      return result.threeGeometry;
+      return { geometry: result.threeGeometry, owned: true };
     } catch (e) {
       console.error('Failed to generate solid geometry:', e);
-      return new THREE.BufferGeometry();
+      return { geometry: new THREE.BufferGeometry(), owned: true };
     }
   }, [asset, bodyId, metadata]);
 
+  useEffect(() => () => {
+    if (owned) geometry.dispose();
+  }, [geometry, owned]);
+
   const edgesGeometry = useMemo(() => new THREE.EdgesGeometry(geometry), [geometry]);
+  useEffect(() => () => {
+    edgesGeometry.dispose();
+  }, [edgesGeometry]);
 
   const displayColor = isSelected
     ? '#4a90d9'
@@ -219,7 +185,7 @@ function SolidMesh({ bodyId, asset, metadata, position, rotation, scale, color, 
     <group position={position} rotation={rotationInRadians} scale={scale}>
       <mesh
         geometry={geometry}
-        dispose={usesSharedSTLGeometry ? null : undefined}
+        dispose={null}
         onClick={onClick}
         onPointerEnter={() => onHover(true)}
         onPointerLeave={() => onHover(false)}
@@ -231,7 +197,7 @@ function SolidMesh({ bodyId, asset, metadata, position, rotation, scale, color, 
           side={THREE.DoubleSide}
         />
       </mesh>
-      <lineSegments geometry={edgesGeometry}>
+      <lineSegments geometry={edgesGeometry} dispose={null}>
         <lineBasicMaterial
           color={isSelected ? '#ffffff' : isHovered ? '#aaccff' : '#000000'}
           transparent={!isSelected && !isHovered}
@@ -273,63 +239,14 @@ function LineMesh({ metadata, position, rotation, scale, color, isSelected, isHo
     }
   }, [metadata]);
 
-  // Create a tube-like mesh around lines for clickability
-  const tubeMeshes = useMemo(() => {
-    const posAttr = geometry.getAttribute('position');
-    if (!posAttr) return [];
-    const meshes: THREE.BufferGeometry[] = [];
-    for (let i = 0; i < posAttr.count; i += 2) {
-      const p1 = new THREE.Vector3(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i));
-      const p2 = new THREE.Vector3(posAttr.getX(i + 1), posAttr.getY(i + 1), posAttr.getZ(i + 1));
-      const dir = new THREE.Vector3().subVectors(p2, p1);
-      const len = dir.length();
-      const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
-
-      const tubeGeo = new THREE.CylinderGeometry(0.08, 0.08, len, 6);
-      tubeGeo.rotateZ(Math.PI / 2);
-
-      const quaternion = new THREE.Quaternion();
-      quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir.normalize());
-
-      const matrix = new THREE.Matrix4();
-      matrix.compose(mid, quaternion, new THREE.Vector3(1, 1, 1));
-      tubeGeo.applyMatrix4(matrix);
-      meshes.push(tubeGeo);
-    }
-    return meshes;
+  useEffect(() => () => {
+    geometry.dispose();
   }, [geometry]);
 
-  const mergedGeo = useMemo(() => {
-    if (tubeMeshes.length === 0) return new THREE.BufferGeometry();
-    const merged = new THREE.BufferGeometry();
-    const allPositions: number[] = [];
-    const allNormals: number[] = [];
-    const allIndices: number[] = [];
-    let indexOffset = 0;
-
-    for (const geo of tubeMeshes) {
-      const pos = geo.getAttribute('position');
-      const norm = geo.getAttribute('normal');
-      const idx = geo.getIndex();
-      if (!pos || !idx) continue;
-
-      for (let i = 0; i < pos.count; i++) {
-        allPositions.push(pos.getX(i), pos.getY(i), pos.getZ(i));
-        if (norm) allNormals.push(norm.getX(i), norm.getY(i), norm.getZ(i));
-      }
-      for (let i = 0; i < idx.count; i++) {
-        allIndices.push(idx.getX(i) + indexOffset);
-      }
-      indexOffset += pos.count;
-    }
-
-    merged.setAttribute('position', new THREE.Float32BufferAttribute(allPositions, 3));
-    if (allNormals.length > 0) {
-      merged.setAttribute('normal', new THREE.Float32BufferAttribute(allNormals, 3));
-    }
-    merged.setIndex(allIndices);
-    return merged;
-  }, [tubeMeshes]);
+  const mergedGeo = useMemo(() => buildMergedLineTubes(geometry), [geometry]);
+  useEffect(() => () => {
+    mergedGeo.dispose();
+  }, [mergedGeo]);
 
   const displayColor = isSelected ? '#4a90d9' : isHovered ? '#5da0e9' : color;
   const lineColor = isSelected ? '#ffffff' : isHovered ? '#aaccff' : color;
@@ -338,13 +255,14 @@ function LineMesh({ metadata, position, rotation, scale, color, isSelected, isHo
   return (
     <group position={position} rotation={rotationInRadians} scale={scale}>
       {/* Visible lines */}
-      <lineSegments geometry={geometry}>
+      <lineSegments geometry={geometry} dispose={null}>
         <lineBasicMaterial color={lineColor} linewidth={2} />
       </lineSegments>
 
       {/* Invisible clickable tubes */}
       <mesh
         geometry={mergedGeo}
+        dispose={null}
         onClick={onClick}
         onPointerEnter={() => onHover(true)}
         onPointerLeave={() => onHover(false)}
