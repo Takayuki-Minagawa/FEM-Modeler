@@ -60,6 +60,7 @@ export function MirrorEditor({
         </label>
         <NumericDraftInput
           id="mirror-plane-offset"
+          aria-describedby="mirror-plane-offset-unit"
           step={0.1}
           value={offsetInput}
           onValueChange={setOffsetInput}
@@ -70,7 +71,7 @@ export function MirrorEditor({
             border: '1px solid var(--color-border)',
           }}
         />
-        <span className="text-xs shrink-0" style={{ color: 'var(--color-text-muted)' }}>{lengthUnit}</span>
+        <span id="mirror-plane-offset-unit" className="text-xs shrink-0" style={{ color: 'var(--color-text-muted)' }}>{lengthUnit}</span>
       </div>
 
       <button

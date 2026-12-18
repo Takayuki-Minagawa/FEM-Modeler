@@ -36,6 +36,7 @@ function bodySurface(body: GeometryBody, role?: string, triangles?: number[], as
       const triangle = ids.map((id) => new THREE.Vector3().fromBufferAttribute(positions, id).applyMatrix4(transform));
       for (const point of triangle) { const p = tuple(point); out.points.push(p); out.triangles.push(...p); }
       const faceNormal = triangle[1].clone().sub(triangle[0]).cross(triangle[2].clone().sub(triangle[0])).normalize();
+      if (transform.determinant() < 0) faceNormal.negate();
       if (faceNormal.lengthSq() > 0) {
         const position = tuple(triangle[0].clone().add(triangle[1]).add(triangle[2]).multiplyScalar(1 / 3));
         (out.surfaceAnchors ??= []).push({ position, normal: tuple(faceNormal) });

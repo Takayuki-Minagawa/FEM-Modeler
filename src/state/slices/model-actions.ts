@@ -19,10 +19,10 @@ function appendDuplicatedBodies(state: Draft<AppState>, duplicated: DuplicateBod
   if (duplicated.createdBodyIds.length === 0) {
     return [];
   }
-  state.ir.geometry.bodies.push(...duplicated.bodies);
-  state.ir.geometry.faces.push(...duplicated.faces);
-  state.ir.geometry.edges.push(...duplicated.edges);
-  state.ir.geometry.vertices.push(...duplicated.vertices);
+  for (const body of duplicated.bodies) state.ir.geometry.bodies.push(body);
+  for (const face of duplicated.faces) state.ir.geometry.faces.push(face);
+  for (const edge of duplicated.edges) state.ir.geometry.edges.push(edge);
+  for (const vertex of duplicated.vertices) state.ir.geometry.vertices.push(vertex);
   return duplicated.createdBodyIds;
 }
 
