@@ -169,7 +169,10 @@ function SolidMesh({ bodyId, asset, metadata, position, rotation, scale, color, 
     if (owned) geometry.dispose();
   }, [geometry, owned]);
 
-  const edgesGeometry = useMemo(() => new THREE.EdgesGeometry(geometry), [geometry]);
+  const edgesGeometry = useMemo(
+    () => (geometry.getAttribute('position') ? new THREE.EdgesGeometry(geometry) : new THREE.BufferGeometry()),
+    [geometry],
+  );
   useEffect(() => () => {
     edgesGeometry.dispose();
   }, [edgesGeometry]);
@@ -185,7 +188,6 @@ function SolidMesh({ bodyId, asset, metadata, position, rotation, scale, color, 
     <group position={position} rotation={rotationInRadians} scale={scale}>
       <mesh
         geometry={geometry}
-        dispose={null}
         onClick={onClick}
         onPointerEnter={() => onHover(true)}
         onPointerLeave={() => onHover(false)}
@@ -197,7 +199,7 @@ function SolidMesh({ bodyId, asset, metadata, position, rotation, scale, color, 
           side={THREE.DoubleSide}
         />
       </mesh>
-      <lineSegments geometry={edgesGeometry} dispose={null}>
+      <lineSegments geometry={edgesGeometry}>
         <lineBasicMaterial
           color={isSelected ? '#ffffff' : isHovered ? '#aaccff' : '#000000'}
           transparent={!isSelected && !isHovered}
@@ -255,14 +257,13 @@ function LineMesh({ metadata, position, rotation, scale, color, isSelected, isHo
   return (
     <group position={position} rotation={rotationInRadians} scale={scale}>
       {/* Visible lines */}
-      <lineSegments geometry={geometry} dispose={null}>
+      <lineSegments geometry={geometry}>
         <lineBasicMaterial color={lineColor} linewidth={2} />
       </lineSegments>
 
       {/* Invisible clickable tubes */}
       <mesh
         geometry={mergedGeo}
-        dispose={null}
         onClick={onClick}
         onPointerEnter={() => onHover(true)}
         onPointerLeave={() => onHover(false)}

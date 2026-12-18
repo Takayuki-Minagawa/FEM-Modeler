@@ -1,5 +1,5 @@
 import type { GeometryAsset, GeometryBody } from '@/core/ir/types';
-import { nativeShapeBounds } from '@/geometry/native-bounds';
+import { resolveValidBodyBounds } from '@/geometry/body-extents';
 import type { TupleInput } from './tuple-inputs';
 
 export function estimatePatternOffset(
@@ -10,12 +10,13 @@ export function estimatePatternOffset(
     return ['2', '0', '0'];
   }
 
-  const scaleX = Math.max(Math.abs(body.transform.scale[0]), 0.01);
-  const bounds = asset?.bounds ?? nativeShapeBounds(body.metadata);
+  const rawScaleX = body.transform.scale[0];
+  const scaleX = Number.isFinite(rawScaleX) ? Math.max(Math.abs(rawScaleX), 0.01) : 1;
+  const bounds = resolveValidBodyBounds(body, asset);
   const rawX = bounds ? bounds.max[0] - bounds.min[0] : 2;
-  const stepX = rawX * scaleX;
+  const offsetX = rawX * scaleX + 0.5;
 
-  return [String(stepX + 0.5), '0', '0'];
+  return [Number.isFinite(offsetX) ? String(offsetX) : '2', '0', '0'];
 }
 
 export function bodyEditorKey(body: GeometryBody): string {

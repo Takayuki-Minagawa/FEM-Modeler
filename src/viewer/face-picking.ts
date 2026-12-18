@@ -31,12 +31,19 @@ export function resolvePickedFace(
     return face;
   }
 
-  const normal = hit.normal;
+  const normalLen = Math.hypot(hit.normal.x, hit.normal.y, hit.normal.z);
+  if (!Number.isFinite(normalLen) || normalLen <= 1e-12) {
+    return undefined;
+  }
+  const nx = hit.normal.x / normalLen;
+  const ny = hit.normal.y / normalLen;
+  const nz = hit.normal.z / normalLen;
+
   const scored = bodyFaces
     .filter((item) => item.normal)
     .map((item) => ({
       item,
-      score: item.normal![0] * normal.x + item.normal![1] * normal.y + item.normal![2] * normal.z,
+      score: item.normal![0] * nx + item.normal![1] * ny + item.normal![2] * nz,
     }))
     .sort((left, right) => right.score - left.score);
 
@@ -45,17 +52,17 @@ export function resolvePickedFace(
   }
 
   const shapeType = String(body.metadata.shapeType ?? '');
-  if (shapeType === 'cylinder' && Math.abs(normal.y) < 0.9) {
+  if (shapeType === 'cylinder' && Math.abs(ny) < 0.9) {
     return bodyFaces.find((item) => item.name === 'side');
   }
 
-  if ((shapeType === 'pipe' || shapeType === 'plateWithHole') && Math.abs(normal.y) < 0.9 && hit.getLocalPoint) {
+  if ((shapeType === 'pipe' || shapeType === 'plateWithHole') && Math.abs(ny) < 0.9 && hit.getLocalPoint) {
     const localPoint = hit.getLocalPoint();
     if (shapeType === 'pipe') {
       const radius = Math.hypot(localPoint.x, localPoint.z);
       const outerRadius = Number(body.metadata.outerRadius);
       const innerRadius = Number(body.metadata.innerRadius);
-      if (Number.isFinite(outerRadius) && Number.isFinite(innerRadius)) {
+      if (Number.isFinite(radius) && Number.isFinite(outerRadius) && Number.isFinite(innerRadius)) {
         const targetName = Math.abs(radius - outerRadius) <= Math.abs(radius - innerRadius)
           ? 'outer_surface'
           : 'inner_surface';
@@ -66,8 +73,9 @@ export function resolvePickedFace(
       const width = Number(body.metadata.width);
       const depth = Number(body.metadata.depth);
       const holeRadius = Number(body.metadata.holeRadius);
+      const radial = Math.hypot(localPoint.x, localPoint.z);
       const distances = [
-        ['hole_surface', Math.abs(Math.hypot(localPoint.x, localPoint.z) - holeRadius)],
+        ['hole_surface', Math.abs(radial - holeRadius)],
         ['right', Math.abs(localPoint.x - width / 2)],
         ['left', Math.abs(localPoint.x + width / 2)],
         ['front', Math.abs(localPoint.z - depth / 2)],
@@ -76,7 +84,8 @@ export function resolvePickedFace(
       const nearest = distances
         .filter(([, distance]) => Number.isFinite(distance))
         .sort((left, right) => left[1] - right[1])[0];
-      const tolerance = Math.max(width, depth, holeRadius, 1) * 1e-5;
+      const scaleBasis = Math.max(1, ...[width, depth, holeRadius].filter(Number.isFinite));
+      const tolerance = scaleBasis * 1e-5;
       if (nearest && nearest[1] <= tolerance) {
         return bodyFaces.find((item) => item.name === nearest[0]);
       }

@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
 const MIN_SEGMENT_LENGTH = 1e-12;
 
 /**
- * Build a merged cylindrical pick-volume BufferGeometry around line-segment pairs
- * in `geometry`, disposing every temporary segment cylinder immediately.
+ * Build a merged cylindrical pick-volume BufferGeometry around non-indexed
+ * line-segment vertex pairs `(2k, 2k+1)` in `geometry`, disposing every
+ * temporary segment cylinder immediately.
  */
 export function buildMergedLineTubes(
   geometry: THREE.BufferGeometry,
@@ -14,6 +16,9 @@ export function buildMergedLineTubes(
   radialSegments = 6,
 ): THREE.BufferGeometry {
   const merged = new THREE.BufferGeometry();
+  if (!Number.isFinite(radius) || radius <= 0) {
+    return merged;
+  }
   const posAttr = geometry.getAttribute('position');
   if (!posAttr || posAttr.count < 2) {
     return merged;
@@ -34,6 +39,12 @@ export function buildMergedLineTubes(
   for (let i = 0; i + 1 < posAttr.count; i += 2) {
     p1.set(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i));
     p2.set(posAttr.getX(i + 1), posAttr.getY(i + 1), posAttr.getZ(i + 1));
+    if (
+      !Number.isFinite(p1.x) || !Number.isFinite(p1.y) || !Number.isFinite(p1.z)
+      || !Number.isFinite(p2.x) || !Number.isFinite(p2.y) || !Number.isFinite(p2.z)
+    ) {
+      continue;
+    }
     dir.subVectors(p2, p1);
     const len = dir.length();
     if (!Number.isFinite(len) || len <= MIN_SEGMENT_LENGTH) {
@@ -41,9 +52,12 @@ export function buildMergedLineTubes(
     }
 
     mid.addVectors(p1, p2).multiplyScalar(0.5);
+    if (!Number.isFinite(mid.x) || !Number.isFinite(mid.y) || !Number.isFinite(mid.z)) {
+      continue;
+    }
     const unitDir = dir.divideScalar(len);
     if (unitDir.x <= -1 + 1e-12 && Math.abs(unitDir.y) < 1e-12 && Math.abs(unitDir.z) < 1e-12) {
-      quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+      quaternion.setFromAxisAngle(Y_AXIS, Math.PI);
     } else {
       quaternion.setFromUnitVectors(X_AXIS, unitDir);
     }
