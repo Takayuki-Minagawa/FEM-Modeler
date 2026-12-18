@@ -7,11 +7,12 @@ import { ExportForm } from '@/ui/forms/ExportForm';
 import { generateShape } from '@/geometry/primitives/generators';
 
 const mocks = vi.hoisted(() => ({
-  addActivity: vi.fn(), recordExportResult: vi.fn(), saveProjectFile: vi.fn(), bundle: vi.fn(), cad: vi.fn(),
+  addActivity: vi.fn(), recordExportResult: vi.fn(), saveProjectFile: vi.fn(), bundle: vi.fn(), cad: vi.fn(), bom: vi.fn(),
 }));
 vi.mock('@/hooks/useAppActionsContext', () => ({ useAppActionsContext: () => mocks }));
 vi.mock('@/export/project/bundle', () => ({ downloadProjectBundle: mocks.bundle }));
 vi.mock('@/export/cad/exporter', () => ({ downloadCAD: mocks.cad }));
+vi.mock('@/export/project/bom-csv', () => ({ downloadModelBomCsv: mocks.bom }));
 
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -23,15 +24,16 @@ beforeEach(async () => {
     generated.threeGeometry.dispose();
   }
   mocks.bundle.mockResolvedValue({ fileName: 'assembly.fem.zip', bytes: 1234 });
+  mocks.bom.mockReturnValue({ fileName: 'assembly_bom.csv', bytes: 512 });
 });
 afterEach(cleanup);
 
 describe('model handoff', () => {
-  it.each(['en', 'ja'])('offers only the four model formats and explains CAD limits in %s', async (language) => {
+  it.each(['en', 'ja'])('offers only the five model formats and explains CAD limits in %s', async (language) => {
     await i18n.changeLanguage(language);
     render(<ExportForm />);
-    expect(screen.getAllByRole('button')).toHaveLength(4);
-    for (const format of ['STEP', 'IGES', 'JSON', 'Bundle']) {
+    expect(screen.getAllByRole('button')).toHaveLength(5);
+    for (const format of ['STEP', 'IGES', 'JSON', 'Bundle', 'BOM']) {
       expect(screen.getByRole('button', { name: new RegExp(`^${format}`) })).toBeTruthy();
     }
     expect(screen.queryByRole('combobox')).toBeNull();
@@ -66,6 +68,19 @@ describe('model handoff', () => {
     expect(mocks.saveProjectFile).toHaveBeenCalledOnce();
     expect(mocks.recordExportResult).not.toHaveBeenCalled();
     expect(screen.getByRole('status').textContent).toContain('JSON: Success');
+  });
+
+  it('exports BOM CSV and records export history under the captured project snapshot', async () => {
+    const snapshot = useAppStore.getState().ir;
+    render(<ExportForm />);
+    fireEvent.click(screen.getByRole('button', { name: /^BOM / }));
+    await waitFor(() => expect(mocks.bom).toHaveBeenCalledWith(snapshot));
+    expect(screen.getByRole('status').textContent).toContain('BOM: Success');
+    expect(mocks.recordExportResult).toHaveBeenCalledWith('BOM', [], [], expect.objectContaining({
+      projectId: snapshot.meta.project_id,
+      fileName: 'assembly_bom.csv',
+      bytes: 512,
+    }));
   });
 
   it.each(['project switch', 'same-project reload', 'unmount'])('records an already started Bundle under its original snapshot after %s', async (navigation) => {

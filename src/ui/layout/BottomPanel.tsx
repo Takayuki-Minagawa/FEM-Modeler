@@ -22,7 +22,7 @@ export function BottomPanel() {
     exportHistory,
     clearExportHistory,
   } = useAppContext();
-  const visibleHistory = exportHistory.filter(entry => ['JSON', 'Bundle', 'STEP', 'IGES'].includes(entry.target) && (historyScope === 'all' || entry.projectId === ir.meta.project_id));
+  const visibleHistory = exportHistory.filter(entry => ['JSON', 'Bundle', 'STEP', 'IGES', 'BOM'].includes(entry.target) && (historyScope === 'all' || entry.projectId === ir.meta.project_id));
 
   const tabs: { key: TabKey; label: string; badge?: number }[] = [
     {
