@@ -8,6 +8,8 @@ import { ShapeCreation } from './geometry/ShapeCreation';
 import { BodyExtentsReadout } from './geometry/BodyExtentsReadout';
 import { BodyTransformEditor } from './geometry/BodyTransformEditor';
 import { LinearPatternEditor } from './geometry/LinearPatternEditor';
+import { CircularPatternEditor } from './geometry/CircularPatternEditor';
+import { MirrorEditor } from './geometry/MirrorEditor';
 import { DimensionEditor } from './geometry/DimensionEditor';
 import { bodyEditorKey, estimatePatternOffset } from './geometry/body-editing';
 
@@ -17,12 +19,15 @@ export function GeometryForm() {
   const removeBodies = useAppStore((s) => s.removeBodies);
   const updateBody = useAppStore((s) => s.updateBody);
   const duplicateBodiesLinear = useAppStore((s) => s.duplicateBodiesLinear);
+  const duplicateBodiesCircular = useAppStore((s) => s.duplicateBodiesCircular);
+  const mirrorBodies = useAppStore((s) => s.mirrorBodies);
   const setSelectedEntities = useAppStore((s) => s.setSelectedEntities);
   const selectedIds = useAppStore((s) => s.selectedEntityIds);
   const unitSystem = ir.units.system_name;
   const isJa = i18n.language === 'ja';
   const copy = isJa ? geometryEditorJa : geometryEditorEn;
   const [patternStatus, setPatternStatus] = useState('');
+  const [replicationMode, setReplicationMode] = useState<'linear' | 'circular' | 'mirror'>('linear');
   const bodies = ir.geometry.bodies;
   const selectedBodies = bodies.filter((body) => selectedIds.includes(body.id));
   const selectedBody = selectedIds.length === 1 ? bodies.find((body) => body.id === selectedIds[0]) ?? null : null;
@@ -127,20 +132,79 @@ export function GeometryForm() {
       {selectedBody && REGENERABLE_PARAMETERS[String(selectedBody.metadata.shapeType)] && <DimensionEditor key={`${selectedBody.id}:${JSON.stringify(selectedBody.metadata)}:${unitSystem}`} body={selectedBody} isJa={isJa} unitSystem={unitSystem} onApplied={setPatternStatus} />}
 
       {selectedBodies.length > 0 && (
-        <LinearPatternEditor
-          key={`${selectedBodies.map((body) => body.id).join(':')}:${unitSystem}`}
-          bodyIds={selectedBodies.map((body) => body.id)}
-          defaultOffset={estimatePatternOffset(primaryBody, primaryAsset)}
-          isJa={isJa}
-          unitSystem={unitSystem}
-          onCreate={(copies, offset) => {
-            const createdIds = duplicateBodiesLinear(selectedBodies.map((body) => body.id), copies, offset);
-            if (createdIds.length > 0) {
-              setSelectedEntities(createdIds);
-              setPatternStatus(copy.patternCreated.replace('{{count}}', String(createdIds.length)));
-            }
-          }}
-        />
+        <div className="space-y-3">
+          <div role="group" aria-label={copy.patternMode} className="grid grid-cols-3 gap-1">
+            {([
+              ['linear', copy.linearMode],
+              ['circular', copy.circularMode],
+              ['mirror', copy.mirrorMode],
+            ] as const).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={replicationMode === mode}
+                onClick={() => setReplicationMode(mode)}
+                className="px-2 py-1 rounded text-xs font-bold cursor-pointer"
+                style={{
+                  backgroundColor: replicationMode === mode ? 'var(--color-accent)' : 'var(--color-bg-input)',
+                  color: replicationMode === mode ? '#fff' : 'var(--color-text-secondary)',
+                  border: `1px solid ${replicationMode === mode ? 'var(--color-accent)' : 'var(--color-border)'}`,
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {replicationMode === 'linear' && (
+            <LinearPatternEditor
+              key={`${selectedBodies.map((body) => body.id).join(':')}:${unitSystem}`}
+              bodyIds={selectedBodies.map((body) => body.id)}
+              defaultOffset={estimatePatternOffset(primaryBody, primaryAsset)}
+              isJa={isJa}
+              unitSystem={unitSystem}
+              onCreate={(copies, offset) => {
+                const createdIds = duplicateBodiesLinear(selectedBodies.map((body) => body.id), copies, offset);
+                if (createdIds.length > 0) {
+                  setSelectedEntities(createdIds);
+                  setPatternStatus(copy.patternCreated.replace('{{count}}', String(createdIds.length)));
+                }
+              }}
+            />
+          )}
+
+          {replicationMode === 'circular' && (
+            <CircularPatternEditor
+              key={`circular:${selectedBodies.map((body) => body.id).join(':')}:${unitSystem}`}
+              bodyIds={selectedBodies.map((body) => body.id)}
+              isJa={isJa}
+              unitSystem={unitSystem}
+              onCreate={(copies, axis, angleDeg, center) => {
+                const createdIds = duplicateBodiesCircular(selectedBodies.map((body) => body.id), copies, axis, angleDeg, center);
+                if (createdIds.length > 0) {
+                  setSelectedEntities(createdIds);
+                  setPatternStatus(copy.patternCreated.replace('{{count}}', String(createdIds.length)));
+                }
+              }}
+            />
+          )}
+
+          {replicationMode === 'mirror' && (
+            <MirrorEditor
+              key={`mirror:${selectedBodies.map((body) => body.id).join(':')}:${unitSystem}`}
+              bodyIds={selectedBodies.map((body) => body.id)}
+              isJa={isJa}
+              unitSystem={unitSystem}
+              onMirror={(plane, planeOffset) => {
+                const createdIds = mirrorBodies(selectedBodies.map((body) => body.id), plane, planeOffset);
+                if (createdIds.length > 0) {
+                  setSelectedEntities(createdIds);
+                  setPatternStatus(copy.mirroredCreated.replace('{{count}}', String(createdIds.length)));
+                }
+              }}
+            />
+          )}
+        </div>
       )}
       {patternStatus && <p role="status" className="text-xs">{patternStatus}</p>}
     </div>
