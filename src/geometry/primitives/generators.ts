@@ -209,10 +209,8 @@ function generatePlateWithHole(p: PlateWithHoleParams, name?: string): Generated
 
 function generatePipe(p: PipeParams, name?: string): GeneratedTopology {
   const body = makeBody(name ?? 'Pipe', 'solid', p);
-  const outerGeo = new THREE.CylinderGeometry(p.outerRadius, p.outerRadius, p.length, p.segments, 1, true);
-  const innerGeo = new THREE.CylinderGeometry(p.innerRadius, p.innerRadius, p.length, p.segments, 1, true);
 
-  // Use LatheGeometry for proper pipe
+  // Use LatheGeometry for proper hollow pipe cross-section
   const pts = [
     new THREE.Vector2(p.innerRadius, -p.length / 2),
     new THREE.Vector2(p.outerRadius, -p.length / 2),
@@ -225,10 +223,6 @@ function generatePipe(p: PipeParams, name?: string): GeneratedTopology {
   const innerFace: GeometryFace = { id: generateId('face'), name: 'inner_surface', body_id: body.id, triangle_indices: [] };
   const topFace: GeometryFace = { id: generateId('face'), name: 'top_annulus', body_id: body.id, normal: [0, 1, 0], triangle_indices: [] };
   const bottomFace: GeometryFace = { id: generateId('face'), name: 'bottom_annulus', body_id: body.id, normal: [0, -1, 0], triangle_indices: [] };
-
-  // Cleanup unused geometries
-  outerGeo.dispose();
-  innerGeo.dispose();
 
   return { body, faces: [outerFace, innerFace, topFace, bottomFace], edges: [], vertices: [], threeGeometry: geo };
 }
@@ -371,9 +365,10 @@ function generateTruss2D(p: TrussParams, name?: string): GeneratedTopology {
     else addEdge(`diagonal_${index}`, topChain[index], bottom[index + 1]);
   }
 
+  const vertexById = new Map(vertices.map((vertex) => [vertex.id, vertex]));
   const positions = edges.flatMap((edge) => {
-    const start = vertices.find((vertex) => vertex.id === edge.vertex_ids[0])!;
-    const end = vertices.find((vertex) => vertex.id === edge.vertex_ids[1])!;
+    const start = vertexById.get(edge.vertex_ids[0])!;
+    const end = vertexById.get(edge.vertex_ids[1])!;
     return [...start.position, ...end.position];
   });
 
