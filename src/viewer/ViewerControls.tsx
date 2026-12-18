@@ -21,7 +21,7 @@ export function ViewerControls() {
   const selectedPoints = useMemo(() => geometryFocusPoints({ geometry: ir.geometry, assets: ir.assets }, selectedIds), [ir.geometry, ir.assets, selectedIds]);
   const state = useViewerState();
   const overlays = useMemo(() => state.showMaterials ? materialOverlays(ir) : [], [ir, state.showMaterials]);
-  return <div className="absolute top-2 left-2 z-10 max-w-sm rounded p-2 text-xs space-y-2 max-h-[45%] overflow-auto" style={{ backgroundColor: 'var(--color-bg-panel)', color: 'var(--color-text)' }}>
+  return <div className="absolute top-2 left-2 z-10 max-w-[min(24rem,calc(100%-1rem))] rounded p-2 text-xs space-y-1.5 max-h-[45%] overflow-auto" style={{ backgroundColor: 'var(--color-bg-panel)', color: 'var(--color-text)' }}>
     <div role="group" aria-label={t('viewerControls.controls')} className="flex flex-wrap gap-2">
       <button type="button" disabled={!allPoints.length} onClick={() => state.focusPoints(allPoints)}>{t('viewerControls.fitAll')}</button>
       <button type="button" disabled={!selectedPoints.length} onClick={() => state.focusPoints(selectedPoints)}>{t('viewerControls.fitSelected')}</button>
@@ -38,13 +38,14 @@ export function ViewerControls() {
           style={{
             backgroundColor: viewMode === mode ? 'var(--color-accent)' : 'var(--color-bg-input)',
             color: viewMode === mode ? '#fff' : 'var(--color-text-secondary)',
+            border: `1px solid ${viewMode === mode ? 'var(--color-accent)' : 'var(--color-border)'}`,
           }}
         >
           {t(`viewerControls.${mode}`)}
         </button>
       ))}
     </div>
-    <div className="flex flex-wrap gap-3">
+    <div role="group" aria-label={t('viewerControls.overlays')} className="flex flex-wrap gap-3">
       <label className="flex items-center gap-1 cursor-pointer">
         <input type="checkbox" checked={showGrid} onChange={toggleGrid} /> {t('viewerControls.grid')}
       </label>

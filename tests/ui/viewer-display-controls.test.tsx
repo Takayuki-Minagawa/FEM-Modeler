@@ -18,7 +18,7 @@ beforeEach(async () => {
 afterEach(cleanup);
 
 describe('ViewerControls display mode, grid, and axes toggles', () => {
-  it('switches between shaded, wireframe, and transparent display modes', () => {
+  it('switches between shaded, wireframe, and transparent display modes without polluting undo history', () => {
     render(<ViewerControls />);
     const shaded = screen.getByRole('button', { name: 'Shaded' });
     const wireframe = screen.getByRole('button', { name: 'Wireframe' });
@@ -40,10 +40,12 @@ describe('ViewerControls display mode, grid, and axes toggles', () => {
     fireEvent.click(shaded);
     expect(useAppStore.getState().viewMode).toBe('shaded');
     expect(shaded.getAttribute('aria-pressed')).toBe('true');
+    expect(useAppStore.getState().canUndo).toBe(false);
   });
 
-  it('toggles grid and axes visibility in the store', () => {
+  it('toggles grid and axes visibility off and back on without polluting undo history', () => {
     render(<ViewerControls />);
+    expect(screen.getByRole('group', { name: 'Overlays' })).toBeTruthy();
     const grid = screen.getByLabelText('Grid') as HTMLInputElement;
     const axes = screen.getByLabelText('Axes') as HTMLInputElement;
 
@@ -60,12 +62,19 @@ describe('ViewerControls display mode, grid, and axes toggles', () => {
 
     fireEvent.click(grid);
     expect(useAppStore.getState().showGrid).toBe(true);
+    expect(grid.checked).toBe(true);
+
+    fireEvent.click(axes);
+    expect(useAppStore.getState().showAxes).toBe(true);
+    expect(axes.checked).toBe(true);
+    expect(useAppStore.getState().canUndo).toBe(false);
   });
 
-  it('renders localized Japanese labels for display controls', async () => {
+  it('renders localized Japanese labels for display controls and overlays', async () => {
     await i18n.changeLanguage('ja');
     render(<ViewerControls />);
     expect(screen.getByRole('group', { name: '表示モード' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: '補助表示' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'シェーディング' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'ワイヤフレーム' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '半透明' })).toBeTruthy();
