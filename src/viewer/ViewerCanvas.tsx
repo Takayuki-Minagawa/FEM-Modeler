@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import { useThree } from '@react-three/fiber';
 import { SceneCanvas } from './SceneCanvas';
 import { OrbitControls, GizmoHelper, GizmoViewport, Grid } from '@react-three/drei';
 import { useAppStore } from '@/state/store';
@@ -6,6 +8,20 @@ import { GeometryRenderer } from './GeometryRenderer';
 import { FocusController } from './FocusController';
 import { MaterialOverlays } from './MaterialOverlays';
 import { ViewerControls } from './ViewerControls';
+
+/** Explicitly invalidate the demand-rendered canvas when display toggles change. */
+function DisplayStateInvalidator({ isDark }: { isDark: boolean }) {
+  const viewMode = useAppStore((s) => s.viewMode);
+  const showGrid = useAppStore((s) => s.showGrid);
+  const showAxes = useAppStore((s) => s.showAxes);
+  const invalidate = useThree((s) => s.invalidate);
+
+  useEffect(() => {
+    invalidate();
+  }, [viewMode, showGrid, showAxes, isDark, invalidate]);
+
+  return null;
+}
 
 export function ViewerCanvas() {
   const showGrid = useAppStore((s) => s.showGrid);
@@ -23,6 +39,7 @@ export function ViewerCanvas() {
       <SceneCanvas
         style={{ background: bgColor }}
       >
+        <DisplayStateInvalidator isDark={isDark} />
         <ambientLight intensity={isDark ? 0.4 : 0.6} />
         <directionalLight position={[10, 20, 10]} intensity={isDark ? 0.8 : 1.0} />
         <directionalLight position={[-10, -5, -10]} intensity={isDark ? 0.3 : 0.4} />
@@ -43,7 +60,7 @@ export function ViewerCanvas() {
 
         {showAxes && <axesHelper args={[5]} />}
 
-        <GeometryRenderer />
+        <GeometryRenderer isDark={isDark} />
         <MaterialOverlays />
         <FocusController />
 

@@ -1,7 +1,7 @@
 import { parseNativeShapeMetadata } from '@/core/ir/schema/shapes';
 import { useAppStore } from '@/state/store';
 import * as THREE from 'three';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { ThreeEvent } from '@react-three/fiber';
 import { generateShape } from '@/geometry/primitives/generators';
 import type { AnyShapeParams } from '@/geometry/primitives/types';
@@ -9,17 +9,19 @@ import { getSTLGeometry, restoreSTLGeometry, usesImportedPreview } from '@/geome
 import { groupByBodyId } from '@/geometry/editing';
 import { toRadiansTuple } from '@/geometry/transforms';
 import type { GeometryAsset, GeometryEdge, GeometryVertex } from '@/core/ir/types';
-import type { PickFilterType } from '@/state/store';
+import type { PickFilterType, ViewMode } from '@/state/store';
 import { resolvePickedFace } from './face-picking';
 import { buildMergedLineTubes } from './line-tubes';
+import { solidMaterialDisplayProps } from './display-mode';
 
-export function GeometryRenderer() {
+export function GeometryRenderer({ isDark = true }: { isDark?: boolean } = {}) {
   const bodies = useAppStore((s) => s.ir.geometry.bodies);
   const assets = useAppStore((s) => s.ir.assets);
   const faces = useAppStore((s) => s.ir.geometry.faces);
   const edges = useAppStore((s) => s.ir.geometry.edges);
   const vertices = useAppStore((s) => s.ir.geometry.vertices);
   const pickFilter = useAppStore((s) => s.pickFilter);
+  const viewMode = useAppStore((s) => s.viewMode);
   const selectedIds = useAppStore((s) => s.selectedEntityIds);
   const hoveredId = useAppStore((s) => s.hoveredEntityId);
   const setSelectedEntities = useAppStore((s) => s.setSelectedEntities);
@@ -100,6 +102,8 @@ export function GeometryRenderer() {
             rotation={body.transform.rotation}
             scale={body.transform.scale}
             color={body.color}
+            viewMode={viewMode}
+            isDark={isDark}
             isSelected={isSelected}
             isHovered={isHovered}
             onClick={handleSolidClick}
@@ -133,6 +137,8 @@ interface SolidMeshProps {
   rotation: [number, number, number];
   scale: [number, number, number];
   color: string;
+  viewMode: ViewMode;
+  isDark: boolean;
   isSelected: boolean;
   isHovered: boolean;
   onClick: (e: ThreeEvent<MouseEvent>) => void;
@@ -144,7 +150,7 @@ interface SolidMeshProps {
   onSelect: (id: string, event: ThreeEvent<MouseEvent>) => void;
 }
 
-function SolidMesh({ bodyId, asset, metadata, position, rotation, scale, color, isSelected, isHovered, onClick, onHover, topologyEdges, topologyVertices, pickFilter, selectedIds, onSelect }: SolidMeshProps) {
+function SolidMesh({ bodyId, asset, metadata, position, rotation, scale, color, viewMode, isDark, isSelected, isHovered, onClick, onHover, topologyEdges, topologyVertices, pickFilter, selectedIds, onSelect }: SolidMeshProps) {
   const { geometry, owned } = useMemo(() => {
     try {
       const params = metadata as AnyShapeParams;
@@ -182,6 +188,13 @@ function SolidMesh({ bodyId, asset, metadata, position, rotation, scale, color, 
     : isHovered
       ? '#5da0e9'
       : color;
+  const display = solidMaterialDisplayProps(viewMode, isSelected, isHovered, isDark);
+  const materialRef = useRef<THREE.MeshStandardMaterial>(null);
+  useEffect(() => {
+    if (materialRef.current) {
+      materialRef.current.needsUpdate = true;
+    }
+  }, [display.transparent, display.wireframe, display.depthWrite]);
   const rotationInRadians = useMemo(() => toRadiansTuple(rotation), [rotation]);
 
   return (
@@ -193,17 +206,20 @@ function SolidMesh({ bodyId, asset, metadata, position, rotation, scale, color, 
         onPointerLeave={() => onHover(false)}
       >
         <meshStandardMaterial
+          ref={materialRef}
           color={displayColor}
-          transparent={isHovered && !isSelected}
-          opacity={isHovered && !isSelected ? 0.85 : 1}
+          wireframe={display.wireframe}
+          transparent={display.transparent}
+          opacity={display.opacity}
+          depthWrite={display.depthWrite}
           side={THREE.DoubleSide}
         />
       </mesh>
       <lineSegments geometry={edgesGeometry}>
         <lineBasicMaterial
-          color={isSelected ? '#ffffff' : isHovered ? '#aaccff' : '#000000'}
-          transparent={!isSelected && !isHovered}
-          opacity={isSelected || isHovered ? 1 : 0.15}
+          color={display.edgeColor}
+          transparent
+          opacity={display.edgeOpacity}
         />
       </lineSegments>
       <TopologyPicker edges={topologyEdges} vertices={topologyVertices} pickFilter={pickFilter} selectedIds={selectedIds} onSelect={onSelect} />
